@@ -1,8 +1,22 @@
+# Frontend
 node_modules
 .next
 next-env.d.ts
-.env*
 *.tsbuildinfo
+.env*
+!.env.example
+
+# Backend
+backend/.venv
+backend/.env
+backend/models/*
+!backend/models/README.md
+__pycache__/
+.pytest_cache/
+*.pyc
+
 .DS_Store
-HelpDesk-CRM/
+
+# Documentation is kept locally; only README.md and DEMO_CREDENTIALS.md are published
+docs/
 AGENTS.md

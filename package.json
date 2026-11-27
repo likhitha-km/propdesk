@@ -1,15 +1,16 @@
 {
-  "name": "propdesk-next",
-  "version": "0.1.0",
+  "name": "propdesk-web",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test \"lib/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"lib/**/*.test.ts\""
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.4",
     "next": "^16.4.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
