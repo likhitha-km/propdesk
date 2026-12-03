@@ -21,11 +21,11 @@ FORMATS = {"xlsx": "Excel", "pdf": "PDF"}
 SECTIONS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("summary", "Headline figures", "Tickets logged and resolved, on-time rates, time to resolve, open and overdue tickets", ("xlsx", "pdf")),
     ("counts", "Status, priority and sentiment counts", "How many tickets were logged in each status, priority and sentiment", ("xlsx", "pdf")),
-    ("trend", "Trend over the period", "Tickets logged and resolved per day (per month for long periods)", ("xlsx", "pdf")),
+    ("trend", "Trend over the period", "Tickets logged, resolved and with negative sentiment per day (per month for long periods)", ("xlsx", "pdf")),
     ("by_property", "By property", "Logged, resolved, on time, open, overdue and negative sentiment for each property", ("xlsx", "pdf")),
     ("by_category", "By category", "The same figures for each category", ("xlsx", "pdf")),
     ("top_issues", "Most reported issues", "The eight most common category and sub-category combinations", ("xlsx", "pdf")),
-    ("staff", "Staff performance", "Tickets resolved, on time and open now for each staff member", ("xlsx", "pdf")),
+    ("staff", "Staff performance", "Tickets assigned, resolved, on time, open now and negative sentiment for each staff member", ("xlsx", "pdf")),
     ("tickets_logged", "List of tickets logged", "Every ticket logged in the period, with the columns chosen below", ("xlsx",)),
     ("open_at_end", "List of tickets still open", "Every ticket still open at the end of the period, with the columns chosen below", ("xlsx",)),
 ]

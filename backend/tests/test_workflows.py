@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import io
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.models import AiPrediction, Notification, Ticket, User
 from tests.conftest import client, db, login, tenant_session
@@ -218,6 +218,9 @@ async def test_sla_breach_escalates_and_alerts_manager():
         notes = (await s.scalars(select(Notification).where(Notification.user_id == ananya, Notification.ticket_id == t.id,
                                                             Notification.kind == "escalated"))).all()
         assert len(notes) == 1
+        assert t.assignee_id  # the person working the ticket is told too
+        assert await s.scalar(select(func.count()).select_from(Notification).where(
+            Notification.user_id == t.assignee_id, Notification.ticket_id == t.id, Notification.kind == "escalated")) == 1
         # Level 2 after the configured delay, sent only to organisation-wide managers.
         await s.execute(update(Ticket).where(Ticket.id == t.id).values(escalated_at=datetime.now(timezone.utc) - timedelta(hours=3)))
         await s.commit()
@@ -422,6 +425,19 @@ async def test_filters_accept_several_properties_and_categories():
     d_all = (await rm.get("/api/v1/dashboard", params={"start": "2026-10-01", "end": "2026-10-31"})).json()
     d_two = (await rm.get("/api/v1/dashboard", params={"start": "2026-10-01", "end": "2026-10-31", "priority": "Urgent,High"})).json()
     assert d_two["totals"]["logged"] == sum(d_all["by_priority"].get(p, 0) for p in ("Urgent", "High"))
+    # Dashboard filters by status, sentiment and assigned staff agree with the unfiltered breakdowns.
+    oct_ = {"start": "2026-10-01", "end": "2026-10-31"}
+    d_closed = (await rm.get("/api/v1/dashboard", params={**oct_, "status": "closed"})).json()
+    assert d_closed["totals"]["logged"] == d_all["by_status"].get("closed", 0)
+    d_neg = (await rm.get("/api/v1/dashboard", params={**oct_, "sentiment": "Negative"})).json()
+    assert d_neg["totals"]["logged"] == d_all["sentiment"].get("Negative", 0) == d_all["totals"]["negative"]
+    worker = next(x for x in d_all["staff"] if x["assigned"])
+    d_one = (await rm.get("/api/v1/dashboard", params={**oct_, "assignee_id": str(worker["user_id"])})).json()
+    assert d_one["totals"]["logged"] == worker["assigned"] and d_one["totals"]["negative"] == worker["negative"]
+    # Sentiment trend: the per-day negative counts add up to the period total.
+    assert sum(p["negative"] for p in d_all["trend"]["points"]) == d_all["totals"]["negative"]
+    assert (await rm.get("/api/v1/dashboard", params={"sentiment": "Furious"})).status_code == 422
+    assert (await rm.get("/api/v1/dashboard", params={"status": "lost"})).status_code == 422
     assert (await rm.get("/api/v1/tickets", params={"property_id": "1,abc"})).status_code == 422
     assert (await rm.get("/api/v1/dashboard", params={"priority": "Whenever"})).status_code == 422
     # A property manager cannot widen the filter to a property they do not cover.

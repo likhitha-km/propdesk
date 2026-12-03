@@ -8,8 +8,8 @@ import { Guard, PageHead } from "@/components/Shell";
 import { Empty, ErrorNote, Loading, MultiSelect, Panel } from "@/components/ui";
 import { api } from "@/lib/api";
 import { duration, isoDate, num, pct, when } from "@/lib/format";
-import { categoryTree, useCan, useCategories, useProperties } from "@/lib/hooks";
-import { categoryOptions, priorityOptions, propertyOptions } from "@/lib/options";
+import { categoryTree, useCan, useCategories, useProperties, useStaff } from "@/lib/hooks";
+import { categoryOptions, priorityOptions, propertyOptions, sentimentOptions, statusOptions } from "@/lib/options";
 import { PRIORITIES, type Metrics } from "@/lib/types";
 
 type Range = "today" | "7" | "30" | "month" | "custom";
@@ -29,9 +29,11 @@ export default function Dashboard() {
   const router = useRouter();
   const props = useProperties().data ?? [];
   const tree = categoryTree(useCategories().data);
+  const staffOptions = (useStaff().data ?? []).filter((s) => s.role.receives_tickets).map((s) => ({ value: String(s.id), label: s.name }));
   const [range, setRange] = useState<Range>("30");
   const [custom, setCustom] = useState(() => rangeDates("30", { start: "", end: "" }));
-  const [f, setF] = useState({ property_id: [] as string[], category_id: [] as string[], priority: [] as string[] });
+  const [f, setF] = useState({ property_id: [] as string[], category_id: [] as string[], priority: [] as string[], status: [] as string[],
+    assignee_id: [] as string[], sentiment: [] as string[] });
   const dates = rangeDates(range, custom);
   const query = { ...dates, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v.length).map(([k, v]) => [k, v.join(",")])) };
   const q = useQuery({ queryKey: ["dashboard", query], queryFn: () => api<Metrics>("/dashboard", { query }), placeholderData: keepPreviousData, refetchInterval: 30_000 });
@@ -52,6 +54,9 @@ export default function Dashboard() {
         {props.length > 1 && <MultiSelect label="Property" allLabel="All my properties" noun="properties" options={propertyOptions(props)} value={f.property_id} onChange={(v) => setF({ ...f, property_id: v })} />}
         <MultiSelect label="Category" allLabel="All categories" noun="categories" options={categoryOptions(tree)} value={f.category_id} onChange={(v) => setF({ ...f, category_id: v })} />
         <MultiSelect label="Priority" allLabel="All priorities" noun="priorities" options={priorityOptions} value={f.priority} onChange={(v) => setF({ ...f, priority: v })} />
+        <MultiSelect label="Status" allLabel="Any status" noun="statuses" options={statusOptions} value={f.status} onChange={(v) => setF({ ...f, status: v })} />
+        {staffOptions.length > 0 && <MultiSelect label="Assigned to" allLabel="All staff" noun="staff" options={staffOptions} value={f.assignee_id} onChange={(v) => setF({ ...f, assignee_id: v })} />}
+        <MultiSelect label="Sentiment" allLabel="Any sentiment" noun="sentiments" options={sentimentOptions} value={f.sentiment} onChange={(v) => setF({ ...f, sentiment: v })} />
       </div></section>
 
       {q.error ? <ErrorNote error={q.error} retry={() => q.refetch()} /> : !d ? <Loading rows={8} /> : <>
@@ -90,10 +95,10 @@ export default function Dashboard() {
               <td className={`num ${(p.on_time_percent ?? 100) < 80 ? "warn-text" : ""}`}>{pct(p.on_time_percent)}</td><td className="num">{p.avg_hours_to_resolve === null ? "—" : duration(p.avg_hours_to_resolve * 60)}</td>
               <td className="num">{p.open_at_end}</td><td className={`num ${p.overdue_at_end ? "danger-text" : ""}`}>{p.overdue_at_end}</td><td className="num">{pct(p.negative_percent)}</td></tr>)}</tbody></table></div>
         </Panel>
-        <Panel title="Staff workload" subtitle="Open now, and work resolved in the selected period" tight>
-          {d.staff.length === 0 ? <Empty title="No assigned work in this period" /> : <div className="table-wrap"><table className="table"><thead><tr><th>Staff member</th><th className="num">Open now</th><th className="num">Resolved</th><th className="num">On time</th><th className="num">Avg time to resolve</th></tr></thead>
-            <tbody>{d.staff.slice(0, 15).map((s) => <tr key={s.user_id} className="click" onClick={() => router.push(`/tickets?tab=open&assignee=${s.user_id}`)}><td className="cell-main">{s.name}</td><td className="num">{s.open_now}</td><td className="num">{s.resolved}</td>
-              <td className="num">{pct(s.on_time_percent)}</td><td className="num">{s.avg_hours_to_resolve === null ? "—" : duration(s.avg_hours_to_resolve * 60)}</td></tr>)}</tbody></table></div>}
+        <Panel title="Staff workload" subtitle="Open now, and work assigned and resolved in the selected period" tight>
+          {d.staff.length === 0 ? <Empty title="No assigned work in this period" /> : <div className="table-wrap"><table className="table"><thead><tr><th>Staff member</th><th className="num">Open now</th><th className="num">Assigned</th><th className="num">Resolved</th><th className="num">On time</th><th className="num">Avg time to resolve</th><th className="num">Negative</th></tr></thead>
+            <tbody>{d.staff.slice(0, 15).map((s) => <tr key={s.user_id} className="click" onClick={() => router.push(`/tickets?tab=open&assignee=${s.user_id}`)}><td className="cell-main">{s.name}</td><td className="num">{s.open_now}</td><td className="num">{s.assigned}</td><td className="num">{s.resolved}</td>
+              <td className="num">{pct(s.on_time_percent)}</td><td className="num">{s.avg_hours_to_resolve === null ? "—" : duration(s.avg_hours_to_resolve * 60)}</td><td className="num">{pct(s.negative_percent)}</td></tr>)}</tbody></table></div>}
         </Panel>
       </>}
     </div>

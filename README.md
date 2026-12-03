@@ -312,7 +312,7 @@ Every endpoint below has been tested against a running server. Paths are relativ
 |---|---|---|
 | GET | `/notifications` | In-app alerts |
 | POST | `/notifications/read` | Mark some or all alerts as read |
-| GET | `/dashboard` | Manager dashboard figures, with filters |
+| GET | `/dashboard` | Manager dashboard figures. Filters: `start`, `end`, `property_id`, `category_id`, `priority`, `status`, `assignee_id`, `sentiment` (comma separated for several values) |
 | GET | `/reports` | Generated reports |
 | POST | `/reports/generate` | Create a daily, monthly or custom report now |
 | GET | `/reports/{report_id}/download?format=xlsx` | Download as Excel or PDF |

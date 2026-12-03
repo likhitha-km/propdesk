@@ -78,8 +78,9 @@ export type Metrics = {
   by_property: { property_id: number; name: string; code: string; logged: number; resolved: number; on_time_percent: number | null; avg_hours_to_resolve: number | null; open_at_end: number; overdue_at_end: number; negative: number; negative_percent: number | null }[];
   by_category: { category_id: number | null; name: string; logged: number; resolved: number; on_time_percent: number | null; avg_hours_to_resolve: number | null; open_at_end: number; negative: number }[];
   top_issues: { name: string; count: number }[];
-  staff: { user_id: number; name: string; resolved: number; on_time_percent: number | null; avg_hours_to_resolve: number | null; open_now: number }[];
-  trend: { unit: "day" | "month"; points: { date: string; logged: number; resolved: number }[] };
+  staff: { user_id: number; name: string; assigned: number; resolved: number; on_time_percent: number | null; avg_hours_to_resolve: number | null;
+    open_now: number; negative: number; negative_percent: number | null }[];
+  trend: { unit: "day" | "month"; points: { date: string; logged: number; resolved: number; negative: number; negative_percent: number | null }[] };
 };
 
 export type ReportContents = { sections: string[]; columns: string[]; formats: string[]; category_ids: number[]; priorities: string[] };

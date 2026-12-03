@@ -132,14 +132,14 @@ async def run_checks(db: AsyncSession, now: datetime | None = None) -> dict:
             t.escalation_level, t.escalation_state, t.escalated_at, t.escalation_reason = 1, "waiting", now, reason
             counts["escalated_l1"] += 1
             add_event(db, t, "escalated", "system", f"Escalated to property management: {reason}")
-            await notify(db, await managers_for(db, t.property_id), "escalated", f"Escalation: {t.number}",
+            await notify(db, set(await managers_for(db, t.property_id)) | {t.assignee_id}, "escalated", f"Escalation: {t.number}",
                          f"{reason} · {t.subject}", ticket_id=t.id, severity="critical", dedupe=f"escalate:{t.id}:1")
         elif (t.escalation_level == 1 and t.escalation_state == "waiting" and t.escalated_at and now - t.escalated_at >= l2_after
               and not t.escalation_reason.startswith("Already overdue when imported")):
             t.escalation_level, t.escalation_state, t.escalated_at = 2, "exhausted", now
             counts["escalated_l2"] += 1
             add_event(db, t, "escalated", "system", "Escalated to senior management (not acknowledged in time)")
-            await notify(db, await users_with_permission(db, t.property_id, "alerts.escalations", org_wide_only=True),
+            await notify(db, set(await users_with_permission(db, t.property_id, "alerts.escalations", org_wide_only=True)) | {t.assignee_id},
                          "escalated", f"Escalation (level 2): {t.number}", f"{t.escalation_reason} · {t.subject}",
                          ticket_id=t.id, severity="critical", dedupe=f"escalate:{t.id}:2")
     await db.commit()

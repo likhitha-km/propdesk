@@ -156,11 +156,13 @@ def build_xlsx(title: str, m: dict, logged: list[list], open_end: list[list], co
     if "top_issues" in on:
         sheet(wb.create_sheet("Most reported issues"), ["Issue", "Tickets"], [[i["name"], i["count"]] for i in m["top_issues"]], [48, 10])
     if "staff" in on:
-        sheet(wb.create_sheet("Staff"), ["Staff member", "Resolved", "On time %", "Avg hours to resolve", "Open now"],
-              [[s["name"], s["resolved"], s["on_time_percent"], s["avg_hours_to_resolve"], s["open_now"]] for s in m["staff"]], [28, 10, 10, 18, 10])
+        sheet(wb.create_sheet("Staff"), ["Staff member", "Assigned (logged in period)", "Resolved", "On time %", "Avg hours to resolve",
+                                         "Open now", "Negative sentiment", "Negative %"],
+              [[s["name"], s["assigned"], s["resolved"], s["on_time_percent"], s["avg_hours_to_resolve"], s["open_now"], s["negative"],
+                s["negative_percent"]] for s in m["staff"]], [28, 14, 10, 10, 18, 10, 12, 11])
     if "trend" in on:
-        sheet(wb.create_sheet("Daily trend" if m["trend"]["unit"] == "day" else "Monthly trend"), ["Date", "Logged", "Resolved"],
-              [[p["date"], p["logged"], p["resolved"]] for p in m["trend"]["points"]], [14, 10, 10])
+        sheet(wb.create_sheet("Daily trend" if m["trend"]["unit"] == "day" else "Monthly trend"), ["Date", "Logged", "Resolved", "Negative sentiment", "Negative %"],
+              [[p["date"], p["logged"], p["resolved"], p["negative"], p["negative_percent"]] for p in m["trend"]["points"]], [14, 10, 10, 12, 11])
     header = [rc.COLUMN_LABEL[c] for c in columns]
     widths = [COLUMN_WIDTH.get(c, 16) for c in columns]
     if "tickets_logged" in on:
@@ -225,15 +227,15 @@ def build_pdf(title: str, org: str, m: dict, contents: dict | None = None, filte
         d = Drawing(170 * mm, 55 * mm)
         ch = VerticalBarChart()
         ch.x, ch.y, ch.width, ch.height = 10 * mm, 8 * mm, 155 * mm, 42 * mm
-        ch.data = [[p["logged"] for p in pts], [p["resolved"] for p in pts]]
+        ch.data = [[p["logged"] for p in pts], [p["resolved"] for p in pts], [p["negative"] for p in pts]]
         every = max(1, -(-len(pts) // 10))  # at most ~10 labels
         ch.categoryAxis.categoryNames = [(datetime.fromisoformat(p["date"]).strftime("%d %b") if m["trend"]["unit"] == "day" else p["date"][:7])
                                          if i % every == 0 else "" for i, p in enumerate(pts)]
         ch.categoryAxis.labels.fontSize, ch.valueAxis.labels.fontSize = 7, 7
-        ch.bars[0].fillColor, ch.bars[1].fillColor = navy, colors.HexColor("#2E8B57")
+        ch.bars[0].fillColor, ch.bars[1].fillColor, ch.bars[2].fillColor = navy, colors.HexColor("#2E8B57"), colors.HexColor("#C0392B")
         ch.valueAxis.valueMin = 0
         d.add(ch)
-        story += [P("Tickets logged (dark) and resolved (green)", "Heading4"), d, Spacer(1, 4 * mm)]
+        story += [P("Tickets logged (dark), resolved (green) and logged with negative sentiment (red)", "Heading4"), d, Spacer(1, 4 * mm)]
 
     if "counts" in on:
         status_rows = [[STATUS_LABEL.get(s, s), n] for s, n in sorted(m["by_status"].items())] or [["No tickets", 0]]
@@ -256,9 +258,10 @@ def build_pdf(title: str, org: str, m: dict, contents: dict | None = None, filte
         story += [P("Most reported issues", "Heading3"), table(["Issue", "Tickets"], [[P(i["name"]), i["count"]] for i in m["top_issues"]],
                                                               [140 * mm, 26 * mm]), Spacer(1, 5 * mm)]
     if "staff" in on and m["staff"]:
-        story += [P("Staff", "Heading3"), table(["Staff member", "Resolved", "On time", "Avg hrs", "Open now"],
-                  [[P(s["name"]), s["resolved"], v(s["on_time_percent"], "%"), v(s["avg_hours_to_resolve"]), s["open_now"]] for s in m["staff"][:25]],
-                  [70 * mm, 24 * mm, 24 * mm, 24 * mm, 24 * mm])]
+        story += [P("Staff", "Heading3"), table(["Staff member", "Assigned", "Resolved", "On time", "Avg hrs", "Open now", "Negative"],
+                  [[P(s["name"]), s["assigned"], s["resolved"], v(s["on_time_percent"], "%"), v(s["avg_hours_to_resolve"]), s["open_now"],
+                    v(s["negative_percent"], "%")] for s in m["staff"][:25]],
+                  [52 * mm, 19 * mm, 19 * mm, 19 * mm, 19 * mm, 19 * mm, 19 * mm])]
     note = "Figures are calculated from PropDesk ticket records. Time to resolve excludes time on hold."
     if on & rc.LIST_SECTIONS and "xlsx" in contents["formats"]:
         note += " The full ticket list is in the Excel version of this report."

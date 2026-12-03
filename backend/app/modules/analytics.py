@@ -38,7 +38,9 @@ def _pct(n: float, d: float) -> float | None:
 
 
 async def compute_metrics(db: AsyncSession, *, property_ids: set[int], start: date, end: date, tz: str,
-                          category_ids: list[int] | None = None, priorities: list[str] | None = None, now: datetime | None = None) -> dict:
+                          category_ids: list[int] | None = None, priorities: list[str] | None = None,
+                          statuses: list[str] | None = None, assignee_ids: list[int] | None = None, sentiments: list[str] | None = None,
+                          now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     t0, t1 = period_bounds(tz, start, end)
     as_of = min(now, t1)
@@ -51,6 +53,12 @@ async def compute_metrics(db: AsyncSession, *, property_ids: set[int], start: da
         scope.append(or_(Ticket.category_id.in_(category_ids), Ticket.subcategory_id.in_(category_ids)))
     if priorities:
         scope.append(Ticket.priority.in_(priorities))
+    if statuses:
+        scope.append(Ticket.status.in_(statuses))
+    if assignee_ids:
+        scope.append(Ticket.assignee_id.in_(assignee_ids))
+    if sentiments:
+        scope.append(Ticket.sentiment.in_(sentiments))
     created_in = and_(*scope, Ticket.created_at >= t0, Ticket.created_at < t1)
     resolved_at = func.coalesce(Ticket.resolved_at, Ticket.closed_at)
     resolved_in = and_(*scope, Ticket.status.in_(("resolved", "closed")), resolved_at >= t0, resolved_at < t1)
@@ -146,27 +154,38 @@ async def compute_metrics(db: AsyncSession, *, property_ids: set[int], start: da
                                    .select_from(Ticket).join(User, User.id == Ticket.assignee_id).where(resolved_in).group_by(User.id, User.full_name))).all()
     staff_open = dict((await db.execute(select(Ticket.assignee_id, func.count()).where(*scope, Ticket.status.in_(ACTIVE_STATUSES))
                                         .group_by(Ticket.assignee_id))).all())
-    open_names = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_([k for k in staff_open if k] or [-1])))).all())
-    staff = {sid: {"user_id": sid, "name": name, "resolved": n, "on_time_percent": _pct(ok, n),
-                   "avg_hours_to_resolve": round(h, 1) if h is not None else None, "open_now": staff_open.get(sid, 0)}
-             for sid, name, n, ok, h in staff_rows}
-    for sid, n in staff_open.items():
-        if sid and sid not in staff:
-            staff[sid] = {"user_id": sid, "name": open_names.get(sid, ""), "resolved": 0, "on_time_percent": None, "avg_hours_to_resolve": None,
-                          "open_now": n}
-    staff_list = sorted(staff.values(), key=lambda s: (-s["resolved"], -s["open_now"], s["name"]))
+    staff_logged = {sid: (n, neg, an) for sid, n, neg, an in (await db.execute(select(
+        Ticket.assignee_id, func.count(), func.count().filter(Ticket.sentiment == "Negative"), func.count().filter(Ticket.sentiment.is_not(None)))
+        .where(created_in, Ticket.assignee_id.is_not(None)).group_by(Ticket.assignee_id))).all()}
+    other_ids = [k for k in set(staff_open) | set(staff_logged) if k]
+    open_names = dict((await db.execute(select(User.id, User.full_name).where(User.id.in_(other_ids or [-1])))).all())
+
+    def staff_row(sid: int, name: str, n: int = 0, ok: int = 0, h: float | None = None) -> dict:
+        assigned, neg, an = staff_logged.get(sid, (0, 0, 0))
+        return {"user_id": sid, "name": name, "assigned": assigned, "resolved": n, "on_time_percent": _pct(ok, n),
+                "avg_hours_to_resolve": round(h, 1) if h is not None else None, "open_now": staff_open.get(sid, 0),
+                "negative": neg, "negative_percent": _pct(neg, an)}
+
+    staff = {sid: staff_row(sid, name, n, ok, h) for sid, name, n, ok, h in staff_rows}
+    for sid in other_ids:
+        if sid not in staff:
+            staff[sid] = staff_row(sid, open_names.get(sid, ""))
+    staff_list = sorted(staff.values(), key=lambda s: (-s["resolved"], -s["open_now"], -s["assigned"], s["name"]))
 
     # Trend (daily, or monthly for long ranges), in the organisation's time zone.
     days = (end - start).days + 1
     unit = "day" if days <= 62 else "month"
     local_created = func.date_trunc(unit, func.timezone(tz, Ticket.created_at))
     local_resolved = func.date_trunc(unit, func.timezone(tz, resolved_at))
-    created_trend = dict((await db.execute(select(cast(local_created, Date), func.count()).where(created_in).group_by(cast(local_created, Date)))).all())
+    created_trend = {d: (n, neg, an) for d, n, neg, an in (await db.execute(select(
+        cast(local_created, Date), func.count(), func.count().filter(Ticket.sentiment == "Negative"), func.count().filter(Ticket.sentiment.is_not(None)))
+        .where(created_in).group_by(cast(local_created, Date)))).all()}
     resolved_trend = dict((await db.execute(select(cast(local_resolved, Date), func.count()).where(resolved_in).group_by(cast(local_resolved, Date)))).all())
     buckets = []
     d = start if unit == "day" else start.replace(day=1)
     while d <= end:
-        buckets.append({"date": d.isoformat(), "logged": created_trend.get(d, 0), "resolved": resolved_trend.get(d, 0)})
+        n, neg, an = created_trend.get(d, (0, 0, 0))
+        buckets.append({"date": d.isoformat(), "logged": n, "resolved": resolved_trend.get(d, 0), "negative": neg, "negative_percent": _pct(neg, an)})
         d = d + timedelta(days=1) if unit == "day" else (d.replace(day=28) + timedelta(days=4)).replace(day=1)
 
     return {
