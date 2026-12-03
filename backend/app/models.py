@@ -39,6 +39,11 @@ class OrgSettings(Base):
     auto_close_after_days: Mapped[int] = mapped_column(SmallInteger, default=3)   # resolved -> closed
     reopen_window_days: Mapped[int] = mapped_column(SmallInteger, default=7)
     default_max_open_per_staff: Mapped[int] = mapped_column(SmallInteger, default=8)
+    # Automatic reports: which ones are produced and which layout decides their contents (NULL = standard).
+    report_daily: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    report_monthly: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    report_per_property: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    report_layout_id: Mapped[int | None] = mapped_column(ForeignKey("report_layouts.id", ondelete="SET NULL", use_alter=True))
     updated_at: Mapped[datetime] = ts(server_default=func.now(), onupdate=func.now())
     __table_args__ = (CheckConstraint("id = 1", name="org_settings_singleton"),
                       CheckConstraint("at_risk_percent BETWEEN 10 AND 99", name="org_settings_at_risk"))
@@ -432,11 +437,25 @@ class ReportRun(Base):
     property_ids: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))  # NULL = all properties
     title: Mapped[str] = mapped_column(String(200))
     summary: Mapped[dict] = mapped_column(JSONB)
-    xlsx: Mapped[bytes] = mapped_column(LargeBinary)
-    pdf: Mapped[bytes] = mapped_column(LargeBinary)
+    xlsx: Mapped[bytes | None] = mapped_column(LargeBinary)   # NULL when the contents chose PDF only
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary)    # NULL when the contents chose Excel only
+    contents: Mapped[dict | None] = mapped_column(JSONB)      # sections, columns, formats and filters used (NULL = standard)
+    layout_name: Mapped[str | None] = mapped_column(String(80))
     generated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # NULL = scheduled
     generated_at: Mapped[datetime] = ts(server_default=func.now())
     __table_args__ = (Index("report_runs_period", "kind", "period_start"),)
+
+
+class ReportLayout(Base):
+    """A saved choice of report contents, managed by people allowed to configure reports."""
+    __tablename__ = "report_layouts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    description: Mapped[str] = mapped_column(String(300), default="")
+    contents: Mapped[dict] = mapped_column(JSONB)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = ts(server_default=func.now())
+    updated_at: Mapped[datetime] = ts(server_default=func.now(), onupdate=func.now())
 
 
 class ImportJob(Base):

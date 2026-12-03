@@ -81,3 +81,16 @@ export type Metrics = {
   staff: { user_id: number; name: string; resolved: number; on_time_percent: number | null; avg_hours_to_resolve: number | null; open_now: number }[];
   trend: { unit: "day" | "month"; points: { date: string; logged: number; resolved: number }[] };
 };
+
+export type ReportContents = { sections: string[]; columns: string[]; formats: string[]; category_ids: number[]; priorities: string[] };
+export type ReportLayout = { id: number; name: string; description: string; contents: ReportContents; updated_at: string };
+export type ReportSetup = {
+  sections: { key: string; label: string; description: string; formats: string[] }[];
+  columns: { key: string; label: string; required: boolean }[];
+  formats: { key: string; label: string }[];
+  priorities: string[];
+  standard: ReportContents; standard_name: string;
+  layouts: ReportLayout[];
+  schedule: { daily: boolean; monthly: boolean; per_property: boolean; layout_id: number | null };
+  can_customise: boolean; can_configure: boolean;
+};

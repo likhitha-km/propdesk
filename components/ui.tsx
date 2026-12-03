@@ -87,9 +87,11 @@ export function ErrorNote({ error, retry }: { error: unknown; retry?: () => void
 
 export const Note = ({ tone = "info", children }: { tone?: Tone; children: ReactNode }) => <div className={`note t-${tone}`}>{children}</div>;
 
-export function Field({ label, required, hint, error, children, className = "" }: { label: string; required?: boolean; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
-  return <label className={`field ${className}`}><span>{label}{required && <span className="req">*</span>}</span>{children}
-    {error ? <span className="field-error">{error}</span> : hint ? <span className="field-hint">{hint}</span> : null}</label>;
+/** `group` renders a div (role=group) instead of a label, for fields holding several controls such as checkboxes. */
+export function Field({ label, required, hint, error, children, className = "", group }: { label: string; required?: boolean; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string; group?: boolean }) {
+  const body = <><span>{label}{required && <span className="req">*</span>}</span>{children}
+    {error ? <span className="field-error">{error}</span> : hint ? <span className="field-hint">{hint}</span> : null}</>;
+  return group ? <div className={`field ${className}`} role="group" aria-label={label}>{body}</div> : <label className={`field ${className}`}>{body}</label>;
 }
 
 export function Modal({ title, subtitle, onClose, children, footer, wide }: { title: string; subtitle?: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
@@ -99,7 +101,7 @@ export function Modal({ title, subtitle, onClose, children, footer, wide }: { ti
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLElement>("input, select, textarea, button.primary")?.focus();
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) close.current(); };  // a dropdown inside may have handled it
     document.addEventListener("keydown", k);
     return () => { document.removeEventListener("keydown", k); prev?.focus?.(); };
   }, []);
@@ -160,4 +162,61 @@ export function useOutside<T extends HTMLElement>(open: boolean, close: () => vo
     return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
   }, [open, close]);
   return ref;
+}
+
+export type MultiOption = { value: string; label: string; hint?: string };
+
+/**
+ * Dropdown with checkboxes. An empty value means "all" (the "All …" box is ticked);
+ * ticking individual boxes narrows it to one or several; unticking the last one, or ticking
+ * the "All …" box, returns to all.
+ */
+export function MultiSelect({ label, allLabel, noun, options, value, onChange, block, disabled }: {
+  label: string; allLabel: string; noun: string; options: MultiOption[]; value: string[]; onChange: (v: string[]) => void; block?: boolean; disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const close = useCallback(() => { setOpen(false); setQ(""); }, []);
+  const ref = useOutside<HTMLDivElement>(open, close);
+  const chosen = options.filter((o) => value.includes(o.value)).map((o) => o.value);
+  // Nothing ticked and everything ticked both mean "all"; the boxes show exactly what was ticked.
+  const all = chosen.length === 0 || chosen.length === options.length;
+  const toggle = (v: string) => {
+    const next = chosen.includes(v) ? chosen.filter((x) => x !== v) : [...chosen, v];
+    onChange(options.filter((o) => next.includes(o.value)).map((o) => o.value));
+  };
+  const shown = q ? options.filter((o) => o.label.toLowerCase().includes(q.toLowerCase())) : options;
+  const summary = all ? allLabel : chosen.length === 1 ? options.find((o) => o.value === chosen[0])?.label ?? allLabel : `${chosen.length} ${noun}`;
+  // Escape closes only this dropdown, not a dialog it sits in.
+  const onKey = (e: React.KeyboardEvent) => {
+    if (open && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); close(); }
+  };
+  return <div className={`anchor ms ${block ? "block" : ""}`} ref={ref} onKeyDown={onKey}>
+    <button type="button" className={`select ms-btn ${all ? "" : "narrowed"}`} aria-label={`${label}: ${summary}`} aria-haspopup="true" aria-expanded={open}
+      disabled={disabled} onClick={() => setOpen((v) => !v)} title={all ? allLabel : options.filter((o) => chosen.includes(o.value)).map((o) => o.label).join(", ")}>
+      <span>{summary}</span><Icon name="chevron" size={14} />
+    </button>
+    {open && <div className="pop ms-pop" role="group" aria-label={label}>
+      {options.length > 7 && <input className="input ms-search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Find ${noun}`} aria-label={`Find ${noun}`} />}
+      <label className="ms-opt ms-all"><input type="checkbox" checked={all} onChange={() => onChange([])} />{allLabel}</label>
+      <div className="ms-list">
+        {shown.map((o) => <label key={o.value} className="ms-opt"><input type="checkbox" checked={chosen.includes(o.value)} onChange={() => toggle(o.value)} />
+          <span>{o.label}{o.hint && <em>{o.hint}</em>}</span></label>)}
+        {shown.length === 0 && <div className="muted small" style={{ padding: "6px 8px" }}>No matches</div>}
+      </div>
+      <div className="ms-foot"><span className="muted small">{all ? `All ${options.length} included` : `${chosen.length} of ${options.length} ticked`}</span>
+        <button type="button" className="btn ghost sm" onClick={close}>Done</button></div>
+    </div>}
+  </div>;
+}
+
+/** Checkbox group laid out in a grid (for choices that are always visible, e.g. report sections). */
+export function CheckGroup({ options, value, onChange, locked = [], columns = 2 }: {
+  options: MultiOption[]; value: string[]; onChange: (v: string[]) => void; locked?: string[]; columns?: number;
+}) {
+  const toggle = (v: string) => onChange(options.map((o) => o.value).filter((k) => k === v ? !value.includes(v) : value.includes(k)));
+  return <div className="check-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+    {options.map((o) => <label key={o.value} className="ms-opt"><input type="checkbox" checked={value.includes(o.value) || locked.includes(o.value)} disabled={locked.includes(o.value)}
+      onChange={() => toggle(o.value)} /><span>{o.label}{o.hint && <em>{o.hint}</em>}</span></label>)}
+  </div>;
 }

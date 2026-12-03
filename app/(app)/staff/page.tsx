@@ -3,11 +3,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Guard, PageHead } from "@/components/Shell";
-import { Badge, Button, Empty, ErrorNote, Field, Icon, Loading, Modal, Note, useRun } from "@/components/ui";
+import { Badge, Button, Empty, ErrorNote, Field, Icon, Loading, Modal, MultiSelect, Note, useRun } from "@/components/ui";
 import { api } from "@/lib/api";
 import { AvailabilityModal } from "@/components/AvailabilityModal";
 import { AVAILABILITY_LABEL, availabilityTone, when } from "@/lib/format";
 import { categoryTree, useCan, useCategories, useDepartments, useMe, useProperties, useRoles, useStaff } from "@/lib/hooks";
+import { propertyOptions } from "@/lib/options";
 import type { Staff } from "@/lib/types";
 
 function StaffModal({ existing, onClose }: { existing?: Staff; onClose: () => void }) {
@@ -58,13 +59,15 @@ export default function StaffPage() {
   const { data: me } = useMe();
   const staff = useStaff();
   const props = useProperties().data ?? [];
+  const depts = (useDepartments().data ?? []).filter((d) => d.active);
   const tree = categoryTree(useCategories().data);
   const [avail, setAvail] = useState<Staff | null>(null);
   const [edit, setEdit] = useState<Staff | "new" | null>(null);
-  const [filter, setFilter] = useState({ q: "", who: "field", property: "" });
+  const [filter, setFilter] = useState({ q: "", who: "field", property: [] as string[], department: [] as string[] });
   const list = (staff.data ?? []).filter((s) => (filter.who === "all" || (filter.who === "field" ? s.role.receives_tickets && s.active : !s.active))
     && (!filter.q || `${s.name} ${s.title} ${s.department?.name ?? ""}`.toLowerCase().includes(filter.q.toLowerCase()))
-    && (!filter.property || s.all_properties || s.property_ids.includes(Number(filter.property))));
+    && (!filter.property.length || s.all_properties || s.property_ids.some((id) => filter.property.includes(String(id))))
+    && (!filter.department.length || (!!s.department && filter.department.includes(String(s.department.id)))));
   const allowed = ["staff.manage", "tickets.assign", "allocation.manage", "dashboard.view"].some(can);
   const catName = (id: number) => tree.find((c) => c.id === id)?.name;
   const available = (staff.data ?? []).filter((s) => s.role.receives_tickets && s.active && s.availability === "available").length;
@@ -75,7 +78,8 @@ export default function StaffPage() {
         <div className="toolbar">
           <div className="search"><Icon name="search" /><input className="input" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} placeholder="Name, job title or department" aria-label="Search staff" /></div>
           <div className="seg">{[["field", "Receive tickets"], ["all", "Everyone"], ["inactive", "Inactive"]].map(([k, l]) => <button key={k} className={filter.who === k ? "on" : ""} onClick={() => setFilter({ ...filter, who: k })}>{l}</button>)}</div>
-          {props.length > 1 && <select className="select" value={filter.property} onChange={(e) => setFilter({ ...filter, property: e.target.value })} aria-label="Property"><option value="">All properties</option>{props.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+          {props.length > 1 && <MultiSelect label="Property" allLabel="All properties" noun="properties" options={propertyOptions(props)} value={filter.property} onChange={(v) => setFilter({ ...filter, property: v })} />}
+          {depts.length > 1 && <MultiSelect label="Department" allLabel="All departments" noun="departments" options={depts.map((d) => ({ value: String(d.id), label: d.name }))} value={filter.department} onChange={(v) => setFilter({ ...filter, department: v })} />}
         </div>
         {staff.error ? <div style={{ padding: 16 }}><ErrorNote error={staff.error} /></div> : !staff.data ? <Loading /> : list.length === 0 ? <Empty title="No staff match" /> :
           <div className="table-wrap"><table className="table"><thead><tr><th>Name</th><th>Role / department</th><th>Handles</th><th>Availability</th><th className="num">Open</th><th className="num">Resolved (30 days)</th><th>Last assigned</th><th /></tr></thead><tbody>

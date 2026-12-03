@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { BarList, SentimentSplit, TrendChart } from "@/components/charts";
 import { Guard, PageHead } from "@/components/Shell";
-import { Empty, ErrorNote, Loading, Panel } from "@/components/ui";
+import { Empty, ErrorNote, Loading, MultiSelect, Panel } from "@/components/ui";
 import { api } from "@/lib/api";
 import { duration, isoDate, num, pct, when } from "@/lib/format";
 import { categoryTree, useCan, useCategories, useProperties } from "@/lib/hooks";
+import { categoryOptions, priorityOptions, propertyOptions } from "@/lib/options";
 import { PRIORITIES, type Metrics } from "@/lib/types";
 
 type Range = "today" | "7" | "30" | "month" | "custom";
@@ -30,15 +31,15 @@ export default function Dashboard() {
   const tree = categoryTree(useCategories().data);
   const [range, setRange] = useState<Range>("30");
   const [custom, setCustom] = useState(() => rangeDates("30", { start: "", end: "" }));
-  const [f, setF] = useState({ property_id: "", category_id: "", priority: "" });
+  const [f, setF] = useState({ property_id: [] as string[], category_id: [] as string[], priority: [] as string[] });
   const dates = rangeDates(range, custom);
-  const query = { ...dates, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) };
+  const query = { ...dates, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v.length).map(([k, v]) => [k, v.join(",")])) };
   const q = useQuery({ queryKey: ["dashboard", query], queryFn: () => api<Metrics>("/dashboard", { query }), placeholderData: keepPreviousData, refetchInterval: 30_000 });
   const go = (tab: string, extra = "") => router.push(`/tickets?tab=${tab}${extra}`);
   const d = q.data;
   const t = d?.totals ?? {};
   const live = d?.live;
-  const scope = f.property_id ? `&property_id=${f.property_id}` : "";
+  const scope = f.property_id.length ? `&property_id=${f.property_id.join(",")}` : "";
 
   return <Guard allow={can("dashboard.view")}>
     <div className="page">
@@ -48,9 +49,9 @@ export default function Dashboard() {
           <button key={k} className={range === k ? "on" : ""} onClick={() => setRange(k)}>{l}</button>)}</div>
         {range === "custom" && <><input className="input" style={{ width: 150 }} type="date" value={custom.start} onChange={(e) => setCustom({ ...custom, start: e.target.value })} aria-label="From" />
           <input className="input" style={{ width: 150 }} type="date" value={custom.end} onChange={(e) => setCustom({ ...custom, end: e.target.value })} aria-label="To" /></>}
-        {props.length > 1 && <select className="select" value={f.property_id} onChange={(e) => setF({ ...f, property_id: e.target.value })} aria-label="Property"><option value="">All my properties</option>{props.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-        <select className="select" value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })} aria-label="Category"><option value="">All categories</option>{tree.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-        <select className="select" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })} aria-label="Priority"><option value="">All priorities</option>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select>
+        {props.length > 1 && <MultiSelect label="Property" allLabel="All my properties" noun="properties" options={propertyOptions(props)} value={f.property_id} onChange={(v) => setF({ ...f, property_id: v })} />}
+        <MultiSelect label="Category" allLabel="All categories" noun="categories" options={categoryOptions(tree)} value={f.category_id} onChange={(v) => setF({ ...f, category_id: v })} />
+        <MultiSelect label="Priority" allLabel="All priorities" noun="priorities" options={priorityOptions} value={f.priority} onChange={(v) => setF({ ...f, priority: v })} />
       </div></section>
 
       {q.error ? <ErrorNote error={q.error} retry={() => q.refetch()} /> : !d ? <Loading rows={8} /> : <>

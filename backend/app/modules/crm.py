@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select
 
 from app.core.deps import Ctx, audit, get_ctx
-from app.core.errors import AppError, conflict, invalid, not_found
+from app.core.errors import AppError, conflict, id_list, invalid, not_found
 from app.models import ACTIVE_STATUSES, CommonArea, Lease, Property, Resident, Ticket, Unit
 from app.modules.tickets.common import STATUS_LABEL
 
@@ -176,14 +176,15 @@ class LeaseEnd(BaseModel):
 
 
 @router.get("/residents")
-async def search_residents(q: str = Query("", max_length=80), property_id: int | None = None, page: int = Query(1, ge=1),
+async def search_residents(q: str = Query("", max_length=80), property_id: str = "", page: int = Query(1, ge=1),
                            ctx: Ctx = Depends(get_ctx)):
     """Search by name, phone, email or unit - used by the call logging form."""
     ctx.actor.require("residents.view")
     scope = _scope(ctx)
-    if property_id:
-        ctx.actor.require_property(property_id)
-        scope = {property_id}
+    if pids := id_list(property_id, "property"):  # one property or several
+        for pid in pids:
+            ctx.actor.require_property(pid)
+        scope = set(pids)
     base = (select(Resident, Unit, Lease, Property).join(Property, Property.id == Resident.property_id)
             .outerjoin(Lease, and_(Lease.resident_id == Resident.id, Lease.status == "active"))
             .outerjoin(Unit, Unit.id == Lease.unit_id).where(Resident.property_id.in_(scope)))

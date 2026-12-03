@@ -38,7 +38,7 @@ def _pct(n: float, d: float) -> float | None:
 
 
 async def compute_metrics(db: AsyncSession, *, property_ids: set[int], start: date, end: date, tz: str,
-                          category_id: int | None = None, priority: str | None = None, now: datetime | None = None) -> dict:
+                          category_ids: list[int] | None = None, priorities: list[str] | None = None, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     t0, t1 = period_bounds(tz, start, end)
     as_of = min(now, t1)
@@ -47,10 +47,10 @@ async def compute_metrics(db: AsyncSession, *, property_ids: set[int], start: da
     at_risk_pct = settings.at_risk_percent if settings else 75
 
     scope = [Ticket.property_id.in_(property_ids or {-1})]
-    if category_id:
-        scope.append(or_(Ticket.category_id == category_id, Ticket.subcategory_id == category_id))
-    if priority:
-        scope.append(Ticket.priority == priority)
+    if category_ids:
+        scope.append(or_(Ticket.category_id.in_(category_ids), Ticket.subcategory_id.in_(category_ids)))
+    if priorities:
+        scope.append(Ticket.priority.in_(priorities))
     created_in = and_(*scope, Ticket.created_at >= t0, Ticket.created_at < t1)
     resolved_at = func.coalesce(Ticket.resolved_at, Ticket.closed_at)
     resolved_in = and_(*scope, Ticket.status.in_(("resolved", "closed")), resolved_at >= t0, resolved_at < t1)

@@ -5,10 +5,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Guard, PageHead } from "@/components/Shell";
-import { Badge, Button, Empty, ErrorNote, Field, Icon, Loading, Modal, Pager, Panel, SentimentBadge, useRun } from "@/components/ui";
+import { Badge, Button, Empty, ErrorNote, Field, Icon, Loading, Modal, MultiSelect, Pager, Panel, SentimentBadge, useRun } from "@/components/ui";
 import { api } from "@/lib/api";
 import { dateOnly } from "@/lib/format";
 import { useCan, useProperties } from "@/lib/hooks";
+import { propertyOptions } from "@/lib/options";
 import type { ResidentHit, Sentiment } from "@/lib/types";
 import { useDebounced } from "@/lib/useDebounced";
 
@@ -90,20 +91,20 @@ function Directory() {
   const params = useSearchParams();
   const props = useProperties().data ?? [];
   const [q, setQ] = useState("");
-  const [pid, setPid] = useState("");
+  const [pid, setPid] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<number | null>(params.get("id") ? Number(params.get("id")) : null);
   const [adding, setAdding] = useState(false);
   const dq = useDebounced(q, 300);
   useEffect(() => setPage(1), [dq, pid]);
-  const list = useQuery({ queryKey: ["residents", dq, pid, page], queryFn: () => api<{ total: number; items: ResidentHit[] }>("/residents", { query: { q: dq, property_id: pid, page } }), placeholderData: keepPreviousData });
+  const list = useQuery({ queryKey: ["residents", dq, pid, page], queryFn: () => api<{ total: number; items: ResidentHit[] }>("/residents", { query: { q: dq, property_id: pid.join(","), page } }), placeholderData: keepPreviousData });
   return <Guard allow={can("residents.view")}>
     <div className="page">
       <PageHead title="Residents & units" subtitle="Look up who lives where, their lease and their ticket history." actions={can("residents.manage") && props.length > 0 && <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>Add resident</Button>} />
       <div className={open ? "split-wide" : ""}>
         <section className="panel">
           <div className="toolbar"><div className="search"><Icon name="search" /><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, phone, email or unit" aria-label="Search residents" /></div>
-            {props.length > 1 && <select className="select" value={pid} onChange={(e) => setPid(e.target.value)} aria-label="Property"><option value="">All properties</option>{props.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</div>
+            {props.length > 1 && <MultiSelect label="Property" allLabel="All properties" noun="properties" options={propertyOptions(props)} value={pid} onChange={setPid} />}</div>
           {list.error ? <div style={{ padding: 16 }}><ErrorNote error={list.error} /></div> : !list.data ? <Loading /> : list.data.items.length === 0 ? <Empty title="No residents found">Try another name, phone number or unit.</Empty> :
             <div className="table-wrap"><table className="table"><thead><tr><th>Resident</th><th>Unit</th><th>Lease</th><th>Property</th><th>Phone</th></tr></thead><tbody>
               {list.data.items.map((r) => <tr key={`${r.id}-${r.lease?.id ?? 0}`} className="click" onClick={() => { setOpen(r.id); router.replace(`/residents?id=${r.id}`); }}>

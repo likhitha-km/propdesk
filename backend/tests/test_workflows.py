@@ -405,3 +405,92 @@ async def test_imported_history_preserved():
     assert t["created_at"].startswith("2026-10-01T05:56")  # 11:26 IST
     t77 = (await pm.get("/api/v1/tickets/SOR-00077")).json()
     assert t77["escalation_level"] == 2 and t77["status"] == "in_progress"
+
+
+# --- Filters with several values, configurable report contents ----------------------------------------
+async def test_filters_accept_several_properties_and_categories():
+    rm = await login("rahul.bhat@lakeview.example")  # every property
+    sor, mga = await prop(rm, "SOR"), await prop(rm, "MGA")
+    both = (await rm.get("/api/v1/tickets", params={"property_id": f"{sor['id']},{mga['id']}", "page_size": 100})).json()
+    one = (await rm.get("/api/v1/tickets", params={"property_id": str(sor["id"]), "page_size": 100})).json()
+    only_mga = (await rm.get("/api/v1/tickets", params={"property_id": str(mga["id"]), "page_size": 100})).json()
+    assert both["total"] == one["total"] + only_mga["total"] and one["total"] > 0
+    assert {x["property"]["code"] for x in both["items"]} <= {"SOR", "MGA"}
+    cats = [c for c in (await rm.get("/api/v1/categories")).json() if c["parent_id"] is None][:2]
+    two = (await rm.get("/api/v1/tickets", params={"category_id": ",".join(str(c["id"]) for c in cats), "status": "", "page_size": 100})).json()
+    assert {x["category"] for x in two["items"]} <= {c["name"] for c in cats}
+    d_all = (await rm.get("/api/v1/dashboard", params={"start": "2026-10-01", "end": "2026-10-31"})).json()
+    d_two = (await rm.get("/api/v1/dashboard", params={"start": "2026-10-01", "end": "2026-10-31", "priority": "Urgent,High"})).json()
+    assert d_two["totals"]["logged"] == sum(d_all["by_priority"].get(p, 0) for p in ("Urgent", "High"))
+    assert (await rm.get("/api/v1/tickets", params={"property_id": "1,abc"})).status_code == 422
+    assert (await rm.get("/api/v1/dashboard", params={"priority": "Whenever"})).status_code == 422
+    # A property manager cannot widen the filter to a property they do not cover.
+    vik = await login("vikram.hegde@lakeview.example")
+    assert (await vik.get("/api/v1/tickets", params={"property_id": f"{sor['id']},{mga['id']}"})).status_code == 403
+
+
+async def test_report_contents_can_be_chosen_by_permitted_roles():
+    from openpyxl import load_workbook
+    pm = await login("ananya.rao@lakeview.example")  # Property Manager: may choose contents, may not manage layouts
+    setup = (await pm.get("/api/v1/reports/setup")).json()
+    assert setup["can_customise"] and not setup["can_configure"]
+    contents = {"sections": ["summary", "by_category", "tickets_logged"], "columns": ["subject", "priority", "status"],
+                "formats": ["xlsx"], "priorities": ["Urgent", "High"]}
+    r = await pm.post("/api/v1/reports/generate", json={"kind": "monthly", "month": "2026-10", "contents": contents})
+    assert r.status_code == 201 and r.json()["formats"] == ["xlsx"]
+    rid = r.json()["id"]
+    x = await pm.get(f"/api/v1/reports/{rid}/download", params={"format": "xlsx"})
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb.sheetnames == ["Summary", "By category", "Tickets logged"]
+    header = [c.value for c in wb["Tickets logged"][1]]
+    assert header == ["Ticket number", "Subject", "Priority", "Status"]  # ticket number is always kept
+    assert {row[2].value for row in wb["Tickets logged"].iter_rows(min_row=2)} <= {"Urgent", "High"}
+    assert (await pm.get(f"/api/v1/reports/{rid}/download", params={"format": "pdf"})).status_code == 404
+    rep = next(i for i in (await pm.get("/api/v1/reports")).json()["items"] if i["id"] == rid)
+    assert rep["filters"] == "Priorities: Urgent, High" and rep["contents_label"] == "Chosen for this report" and rep["pdf_bytes"] is None
+    # A PDF made only of ticket lists would be empty, so it is refused with a plain message.
+    r = await pm.post("/api/v1/reports/generate", json={"kind": "daily", "contents": {"sections": ["tickets_logged"], "formats": ["pdf"]}})
+    assert r.status_code == 422 and "empty" in r.json()["error"]["message"]
+    assert (await pm.post("/api/v1/reports/layouts", json={"name": "Mine", "contents": contents})).status_code == 403
+    assert (await pm.put("/api/v1/reports/schedule", json={"daily": False})).status_code == 403
+
+
+async def test_report_layouts_and_automatic_reports_are_configurable():
+    from openpyxl import load_workbook
+    admin = await login("meera.krishnan@lakeview.example")
+    r = await admin.post("/api/v1/reports/layouts", json={"name": "Board pack", "description": "Figures only, no resident details",
+                                                         "contents": {"sections": ["summary", "by_property", "trend"], "formats": ["pdf", "xlsx"]}})
+    assert r.status_code == 201
+    layout = r.json()
+    assert (await admin.post("/api/v1/reports/layouts", json={"name": "board pack", "contents": {"sections": ["summary"], "formats": ["pdf"]}})).status_code == 409
+    # Editing a layout returns the saved layout, including the time the database stamped on it.
+    r = await admin.put(f"/api/v1/reports/layouts/{layout['id']}", json={"name": "Board pack", "description": "Figures only, no resident details",
+                                                                         "contents": {"sections": ["summary", "by_property", "trend"], "formats": ["pdf", "xlsx"]}})
+    assert r.status_code == 200 and r.json()["updated_at"]
+    assert (await admin.put("/api/v1/reports/schedule", json={"daily": True, "monthly": False, "per_property": False,
+                                                              "layout_id": layout["id"]})).status_code == 200
+    # Automatic reports now use the layout, cover the organisation only and skip the monthly report.
+    from app.modules.reports import scheduled_reports
+    async with await tenant_session(db("lakeview")) as tdb:
+        made = await scheduled_reports(tdb, "Asia/Kolkata", now=datetime(2027, 3, 2, 9, 0, tzinfo=timezone.utc))
+    assert made == ["daily 2027-03-01"]
+    rep = next(i for i in (await admin.get("/api/v1/reports", params={"kind": "daily"})).json()["items"] if i["period_start"] == "2027-03-01")
+    assert rep["contents_label"] == "Board pack" and rep["generated_by"] == "Scheduled"
+    wb = load_workbook(io.BytesIO((await admin.get(f"/api/v1/reports/{rep['id']}/download", params={"format": "xlsx"})).content))
+    assert wb.sheetnames == ["Summary", "By property", "Daily trend"]
+    # Someone with only "view reports" gets the organisation's layout and cannot choose contents.
+    roles = (await admin.get("/api/v1/roles")).json()
+    r = await admin.post("/api/v1/roles", json={"name": "Report Reader", "permissions": ["reports.view"], "property_scope": "all"})
+    r = await admin.post("/api/v1/staff", json={"full_name": "Report Reader One", "email": "reader@lakeview.example", "role_id": r.json()["id"],
+                                                 "property_ids": []})
+    reader = await login("reader@lakeview.example", r.json()["temporary_password"])
+    assert (await reader.post("/api/v1/reports/generate", json={"kind": "daily", "contents": {"sections": ["summary"], "formats": ["pdf"]}})).status_code == 403
+    r = await reader.post("/api/v1/reports/generate", json={"kind": "daily"})
+    assert r.status_code == 201
+    assert next(i for i in (await reader.get("/api/v1/reports")).json()["items"] if i["id"] == r.json()["id"])["contents_label"] == "Board pack"
+    # Removing the layout returns the automatic reports to the standard contents.
+    assert (await admin.delete(f"/api/v1/reports/layouts/{layout['id']}")).status_code == 204
+    s = (await admin.get("/api/v1/reports/setup")).json()
+    assert s["schedule"]["layout_id"] is None and not s["layouts"]
+    await admin.put("/api/v1/reports/schedule", json={"daily": True, "monthly": True, "per_property": True, "layout_id": None})
+    assert len(roles) >= 5

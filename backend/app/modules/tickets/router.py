@@ -18,7 +18,7 @@ from sqlalchemy.orm import aliased
 
 from app.core import cache
 from app.core.deps import Ctx, audit, get_ctx, ticket_visibility
-from app.core.errors import AppError, conflict, forbidden, invalid, not_found
+from app.core.errors import AppError, conflict, forbidden, id_list, invalid, not_found, word_list
 from app.models import (ACTIVE_STATUSES, PRIORITIES, AiPrediction, Category, CommonArea, DeclineReason, Lease, OrgSettings, Property,
                         Resident, Ticket, TicketAssignment, TicketComment, TicketEvent, Unit, User, UserProperty)
 from app.modules import sla
@@ -228,8 +228,8 @@ async def _at_risk_pct(db: AsyncSession) -> int:
 # ---------------------------------------------------------------------------
 @router.get("/tickets")
 async def list_tickets(
-    ctx: Ctx = Depends(get_ctx), q: str = Query("", max_length=100), status: str = "", property_id: int | None = None,
-    category_id: int | None = None, priority: str = "", sentiment: str = "", assignee: str = "", department_id: int | None = None,
+    ctx: Ctx = Depends(get_ctx), q: str = Query("", max_length=100), status: str = "", property_id: str = "",
+    category_id: str = "", priority: str = "", sentiment: str = "", assignee: str = "", department_id: int | None = None,
     sla_state: str = Query("", alias="sla"), escalated: bool = False, needs_review: bool = False, date_from: date | None = None,
     date_to: date | None = None, sort: str = "newest", page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
 ):
@@ -245,15 +245,17 @@ async def list_tickets(
         if wanted - set(STATUS_LABEL):
             raise invalid("Unknown status.")
         conds.append(Ticket.status.in_(wanted))
-    if property_id:
-        a.require_property(property_id)
-        conds.append(Ticket.property_id == property_id)
-    if category_id:
-        conds.append(or_(Ticket.category_id == category_id, Ticket.subcategory_id == category_id))
-    if priority:
-        conds.append(Ticket.priority.in_(priority.split(",")))
-    if sentiment:
-        conds.append(Ticket.sentiment.in_(sentiment.split(",")))
+    # Property, category, priority and sentiment filters take one value or several (comma separated).
+    if pids := id_list(property_id, "property"):
+        for pid in pids:
+            a.require_property(pid)
+        conds.append(Ticket.property_id.in_(pids))
+    if cids := id_list(category_id, "category"):
+        conds.append(or_(Ticket.category_id.in_(cids), Ticket.subcategory_id.in_(cids)))
+    if prios := word_list(priority, PRIORITIES, "priority"):
+        conds.append(Ticket.priority.in_(prios))
+    if sents := word_list(sentiment, ("Positive", "Neutral", "Negative"), "sentiment"):
+        conds.append(Ticket.sentiment.in_(sents))
     if assignee == "me":
         conds.append(Ticket.assignee_id == a.user_id)
     elif assignee == "unassigned":
