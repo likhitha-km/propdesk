@@ -289,6 +289,17 @@ async def test_platform_operator_switches_between_member_customers_only():
     assert (await staff.get("/api/v1/platform/customers")).status_code == 403
 
 
+async def test_platform_admin_created_by_command_can_use_console_only():
+    import argparse
+    from scripts.manage import cmd_platform_admin
+    await cmd_platform_admin(argparse.Namespace(email="Ops.Admin@example.com", name="Ops Admin", password="Console2026pass"))
+    ops = await login("ops.admin@example.com", "Console2026pass")
+    me = (await ops.get("/api/v1/auth/me")).json()
+    assert me["account"]["is_platform_admin"] and me["memberships"] == [] and me["user"] is None
+    assert {c["id"] for c in (await ops.get("/api/v1/platform/customers")).json()} >= {"lakeview", "harbourline"}
+    assert (await ops.get("/api/v1/tickets")).status_code in (401, 403)  # no organisation data without a membership
+
+
 async def test_expired_licence_blocks_every_site():
     c = await login("neha.joshi@skyline.example")
     r = await c.get("/api/v1/tickets")

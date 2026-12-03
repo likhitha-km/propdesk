@@ -349,6 +349,8 @@ Every check happens on the server. The web app only hides what the server would 
 - Use a strong database password and keep `.env` files out of version control (they are already in `.gitignore`).
 - Build the web app with `PROPDESK_API_URL` set to the API's internal address, then run `npm run build` and `npm start`. The `/api` forwarding is fixed at build time.
 - Run the API with `uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2` (or behind gunicorn). Several API instances can run at once: the monitor uses PostgreSQL advisory locks so each job runs only once.
+- Behind a reverse proxy, have it send `X-Forwarded-For $proxy_add_x_forwarded_for`. The web app passes it on, and uvicorn trusts it from `127.0.0.1` by default. If the web app runs on a different host from the API, set `FORWARDED_ALLOW_IPS` on the API to the web app's address, so sign-in limits and sign-in logs use the real client address.
+- Create a platform administrator with `python -m scripts.manage platform-admin --email ... --name ...` to manage organisations and licences from the web app.
 - Run `python -m scripts.manage migrate` on every deploy. It upgrades the registry and every organisation database.
 - Download the analysis models once on each API host (`python -m scripts.download_models`), or set `PROPDESK_AI_ENABLED=false`.
 - Redis is recommended in production so sessions, rate limits and caches are shared between instances.
@@ -381,6 +383,7 @@ Run these from `backend` with `.venv/bin/python -m scripts.manage <command>`.
 |---|---|
 | `migrate` | Upgrade the registry and every organisation database |
 | `provision --id acme --name "Acme Homes" --admin-email ... --admin-name ...` | Add an organisation (new database plus registry entry) |
+| `platform-admin --email ... --name ...` | Create a platform administrator for the organisations and licences console, or give an existing account that access |
 | `import-history --customer ... --property CODE --file ... [--commit]` | One-time import of the old ticket log |
 | `monitor` | Run the SLA monitor once |
 | `reports` | Run the scheduled reports once |

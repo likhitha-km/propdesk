@@ -6,6 +6,7 @@
     python -m scripts.manage monitor                         # run the SLA / escalation monitor once
     python -m scripts.manage reports                         # create due daily/monthly reports once
     python -m scripts.manage provision --id acme --name "Acme Homes" --admin-email a@acme.test --admin-name "A Admin"
+    python -m scripts.manage platform-admin --email ops@example.com --name "Ops Admin"   # organisations & licences console
 """
 from __future__ import annotations
 
@@ -98,6 +99,25 @@ async def cmd_provision(args):
     print(f"Organisation {args.id} provisioned with its own database.")
 
 
+async def cmd_platform_admin(args):
+    """Creates a platform administrator, or gives an existing account platform access."""
+    from app.core.security import hash_password, password_problem
+    email = args.email.strip().lower()
+    async with registry_session() as s:
+        acc = await s.scalar(select(Account).where(Account.email == email))
+        if acc:
+            acc.is_platform_admin = True
+            await s.commit()
+            print(f"{email} can now open the organisations and licences console.")
+            return
+        pw = args.password or getpass.getpass("Password: ")
+        if p := password_problem(pw):
+            sys.exit(p)
+        s.add(Account(email=email, password_hash=hash_password(pw), full_name=args.name.strip(), is_platform_admin=True))
+        await s.commit()
+    print(f"Platform administrator {email} created.")
+
+
 def main():
     p = argparse.ArgumentParser(prog="manage")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -122,9 +142,13 @@ def main():
     pr.add_argument("--days", type=int, default=365)
     pr.add_argument("--max-sites", type=int, default=5)
     pr.add_argument("--max-users", type=int, default=50)
+    pa = sub.add_parser("platform-admin")
+    pa.add_argument("--email", required=True)
+    pa.add_argument("--name", required=True)
+    pa.add_argument("--password")
     args = p.parse_args()
     fn = {"migrate": cmd_migrate, "seed-demo": cmd_seed, "import-history": cmd_import, "monitor": cmd_monitor, "reports": cmd_reports,
-          "provision": cmd_provision}[args.cmd]
+          "provision": cmd_provision, "platform-admin": cmd_platform_admin}[args.cmd]
 
     async def run():
         from app.core import cache
